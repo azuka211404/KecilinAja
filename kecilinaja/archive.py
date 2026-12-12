@@ -365,8 +365,6 @@ def compress_to_archive(
                                 total_progress,
                                 f"Mengompresi ({spec.name}): {f_item['path']}",
                             )
-                        if progress_callback is not None or cancel_event is not None:
-                            time.sleep(0.001)
 
         # Pindahkan file sementara ke tujuan akhir setelah seluruh penulisan sukses
         os.replace(tmp_path, dst)
@@ -652,8 +650,6 @@ def decompress_from_archive(
                                 total_progress,
                                 f"Mengekstrak: {entry['path']}",
                             )
-                        if progress_callback is not None or cancel_event is not None:
-                            time.sleep(0.001)
 
                 if written_for_file != expected_size:
                     raise CorruptArchiveError(

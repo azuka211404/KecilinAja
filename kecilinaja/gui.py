@@ -6,6 +6,7 @@ import ctypes
 import os
 import queue
 import threading
+import time
 import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
@@ -261,6 +262,7 @@ class KecilinAjaApp(ctk.CTk):
         self._cancel_event: Optional[threading.Event] = None
         self._worker_thread: Optional[threading.Thread] = None
         self._event_queue: "queue.Queue[tuple]" = queue.Queue()
+        self._last_progress_draw = 0.0
 
         self._algo_cards: Dict[str, ctk.CTkFrame] = {}
         self._algo_dots: Dict[str, tk.Canvas] = {}
@@ -1214,6 +1216,7 @@ class KecilinAjaApp(ctk.CTk):
             self._event_queue.get_nowait()
 
         self._show_progress_view(title_text)
+        self._last_progress_draw = 0.0
         cancel_ev = self._cancel_event
 
         def _runner() -> None:
@@ -1232,35 +1235,45 @@ class KecilinAjaApp(ctk.CTk):
 
     def _poll_worker(self) -> None:
         finished = False
+        latest_progress: Optional[tuple] = None
+        terminal_event: Optional[tuple] = None
+
         while True:
             try:
                 item = self._event_queue.get_nowait()
             except queue.Empty:
                 break
 
-            kind = item[0]
-            if kind == "progress":
-                _, done, total, msg = item
+            if item[0] == "progress":
+                latest_progress = item
+            elif item[0] in ("done", "error"):
+                terminal_event = item
+
+        if latest_progress is not None and terminal_event is None:
+            now = time.monotonic()
+            if now - self._last_progress_draw >= 0.05:
+                _, done, total, msg = latest_progress
                 ratio = max(0.0, min(1.0, done / total)) if total > 0 else 1.0
                 if hasattr(self, "progress_bar") and self.progress_bar.winfo_exists():
                     self.progress_bar.set(ratio)
                     self.lbl_progress_pct.configure(text=f"{int(ratio * 100)}%")
                     self.lbl_progress_status.configure(text=msg)
-            elif kind == "done":
-                finished = True
-                self._set_busy(False)
-                self._handle_worker_success(item[1])
-            elif kind == "error":
-                finished = True
-                self._set_busy(False)
-                self._handle_worker_error(item[1])
+                self._last_progress_draw = now
+
+        if terminal_event is not None:
+            finished = True
+            self._set_busy(False)
+            if terminal_event[0] == "done":
+                self._handle_worker_success(terminal_event[1])
+            else:
+                self._handle_worker_error(terminal_event[1])
 
         if self._closing_after_cancel and finished:
             self.destroy()
             return
 
         if not finished:
-            self.after(40, self._poll_worker)
+            self.after(30, self._poll_worker)
 
     def _start_compress(self) -> None:
         src = self._ensure_path_selected()
