@@ -8,6 +8,7 @@ import os
 import shutil
 import struct
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -55,6 +56,10 @@ class UnsafePathError(ArchiveError):
 
 class DestinationExistsError(ArchiveError, FileExistsError):
     """File atau folder tujuan sudah ada dan tidak diizinkan menimpa."""
+
+
+class ArchiveCancelledError(ArchiveError):
+    """Proses arsip dibatalkan dengan aman di tengah jalan."""
 
 
 @dataclass
@@ -258,6 +263,7 @@ def compress_to_archive(
     algo_id: str,
     progress_callback: Optional[ProgressCallback] = None,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
+    cancel_event: Optional[threading.Event] = None,
 ) -> ArchiveCompressResult:
     """Kompres satu file atau satu folder ke dalam file arsip KecilinAja."""
     if chunk_size <= 0:
@@ -330,11 +336,15 @@ def compress_to_archive(
             out_fh.write(meta_bytes)
 
             for f_item in file_entries:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise ArchiveCancelledError("Proses kompresi dibatalkan oleh pengguna.")
                 fpath = f_item["src_path"]  # type: ignore[assignment]
                 if not isinstance(fpath, Path):
                     raise ArchiveError("Path berkas internal tidak valid.")
                 with fpath.open("rb") as in_fh:
                     while True:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise ArchiveCancelledError("Proses kompresi dibatalkan oleh pengguna.")
                         raw_chunk = in_fh.read(chunk_size)
                         if not raw_chunk:
                             break
@@ -355,6 +365,8 @@ def compress_to_archive(
                                 total_progress,
                                 f"Mengompresi ({spec.name}): {f_item['path']}",
                             )
+                        if progress_callback is not None or cancel_event is not None:
+                            time.sleep(0.001)
 
         # Pindahkan file sementara ke tujuan akhir setelah seluruh penulisan sukses
         os.replace(tmp_path, dst)
@@ -532,6 +544,7 @@ def decompress_from_archive(
     output_dir: str | Path,
     overwrite: bool = False,
     progress_callback: Optional[ProgressCallback] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> ArchiveDecompressResult:
     """Dekompresi arsip (.kres/.rle/.huff) ke folder tujuan dengan verifikasi SHA-256."""
     start_time = time.perf_counter()
@@ -599,6 +612,8 @@ def decompress_from_archive(
 
                 with file_target.open("wb") as out_fh:
                     for _ in range(chunk_count):
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise ArchiveCancelledError("Proses dekompresi dibatalkan oleh pengguna.")
                         raw_ch_hdr = _read_exact(
                             fh,
                             CHUNK_HEADER_STRUCT.size,
@@ -637,6 +652,8 @@ def decompress_from_archive(
                                 total_progress,
                                 f"Mengekstrak: {entry['path']}",
                             )
+                        if progress_callback is not None or cancel_event is not None:
+                            time.sleep(0.001)
 
                 if written_for_file != expected_size:
                     raise CorruptArchiveError(
@@ -698,6 +715,7 @@ def decompress_from_archive(
 def compare_algorithms(
     input_path: str | Path,
     progress_callback: Optional[ProgressCallback] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> List[ArchiveCompressResult]:
     """Jalankan proses kompresi arsip sebenarnya untuk RLE, Huffman, dan LZ77."""
     src = Path(input_path)
@@ -707,6 +725,8 @@ def compare_algorithms(
     with tempfile.TemporaryDirectory(prefix="kres_cmp_") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
         for idx, algo_id in enumerate(ALGORITHM_ORDER):
+            if cancel_event is not None and cancel_event.is_set():
+                raise ArchiveCancelledError("Perbandingan algoritma dibatalkan oleh pengguna.")
             spec = get_algorithm(algo_id)
             out_file = tmp_dir / f"{src.name}{spec.extension}"
 
@@ -722,6 +742,7 @@ def compare_algorithms(
                 out_file,
                 algo_id,
                 progress_callback=_sub_progress,
+                cancel_event=cancel_event,
             )
             results.append(res)
 

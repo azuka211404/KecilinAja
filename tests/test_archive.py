@@ -17,6 +17,7 @@ from kecilinaja.archive import (
     HEADER_STRUCT,
     MAGIC,
     SOURCE_FOLDER,
+    ArchiveCancelledError,
     CorruptArchiveError,
     DestinationExistsError,
     UnsafePathError,
@@ -306,6 +307,25 @@ class TestArchiveFormat(unittest.TestCase):
                 self.assertEqual(res.original_size, src.stat().st_size)
                 self.assertGreater(res.archive_size, 0)
                 self.assertGreater(res.elapsed_seconds, 0.0)
+
+    def test_cancel_leaves_no_partial_file(self) -> None:
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            src = tmp_dir / "gede.txt"
+            src.write_bytes(b"Data panjang untuk uji batal.\n" * 25000)
+            arc = tmp_dir / "gede.txt.kres"
+
+            cancel = threading.Event()
+            cancel.set()
+
+            with self.assertRaises(ArchiveCancelledError):
+                compress_to_archive(src, arc, "LZ77", cancel_event=cancel)
+
+            self.assertFalse(arc.exists())
+            leftover_tmp = [p for p in tmp_dir.iterdir() if p.name.startswith(".kres_tmp_")]
+            self.assertEqual(leftover_tmp, [])
 
 
 if __name__ == "__main__":
