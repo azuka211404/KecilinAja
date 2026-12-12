@@ -1,0 +1,21 @@
+# Python & virtual environment
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build & distribution
+build/
+dist/
+*.egg-info/
+
+# IDE & OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Output arsip uji coba
+*.kres
+*.rle
+*.huff
